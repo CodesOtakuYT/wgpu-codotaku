@@ -1,15 +1,10 @@
-[package]
-name = "wgpu_codotaku"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]
-bytemuck = "1.25.0"
-encase = "0.12.0"
+[workspace.dependencies]
 thiserror = "2.0.18"
-wgpu = "28.0.0"
-
-[dev-dependencies]
+wgpu = "27.0.1"
 anyhow = "1.0.102"
 winit = "0.30.13"
 pollster = "0.4.0"
+
+[workspace]
+members = ["crates/wgpu_codotaku_core", "crates/wgpu_codotaku_winit"]
+resolver = "3"

@@ -1,0 +1,13 @@
+[package]
+name = "wgpu_codotaku_core"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+thiserror.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+winit.workspace = true
+pollster.workspace = true

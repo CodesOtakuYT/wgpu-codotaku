@@ -1,0 +1,4 @@
+/target
+/crates/wgpu_codotaku_core/target
+/crates/wgpu_codotaku_winit/target
+.idea

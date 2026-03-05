@@ -1,4 +1,4 @@
-use crate::core::gpu::Gpu;
+use crate::gpu::Gpu;
 
 pub struct Surface<'window> {
     pub gpu: Gpu,
@@ -52,6 +52,17 @@ impl<'window> Surface<'window> {
             surface,
             configuration,
         })
+    }
+
+    pub fn from_raw(gpu: Gpu, surface: wgpu::Surface<'window>, info: SurfaceInfo) -> Self {
+        let surface_capabilities = surface.get_capabilities(&gpu.adapter);
+        let configuration = (info.configuration_selector)(&surface_capabilities);
+
+        Self {
+            gpu,
+            surface,
+            configuration,
+        }
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
