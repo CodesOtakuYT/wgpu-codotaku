@@ -3,8 +3,8 @@ use crate::wgpu;
 use std::collections::HashMap;
 
 pub struct Blitter {
-    gpu: Gpu,
-    blitters: HashMap<wgpu::TextureFormat, wgpu::util::TextureBlitter>,
+    pub gpu: Gpu,
+    pub blitters: HashMap<wgpu::TextureFormat, wgpu::util::TextureBlitter>,
 }
 
 impl Blitter {

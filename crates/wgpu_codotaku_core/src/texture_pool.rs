@@ -17,8 +17,8 @@ impl Default for TexturePoolConfig {
 }
 
 pub struct TexturePool {
-    gpu: Gpu,
-    textures: Cache<wgpu::TextureDescriptor<'static>, wgpu::Texture>,
+    pub gpu: Gpu,
+    pub textures: Cache<wgpu::TextureDescriptor<'static>, wgpu::Texture>,
 }
 
 impl TexturePool {
