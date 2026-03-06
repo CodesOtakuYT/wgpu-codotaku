@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use vello::peniko::color::AlphaColor;
-use vello::{AaConfig, RenderParams, RendererOptions};
+use vello::{peniko, AaConfig, RenderParams, RendererOptions};
 use wgpu_codotaku_core::gpu::Gpu;
 use wgpu_codotaku_core::surface::Surface;
 use wgpu_codotaku_core::wgpu;
@@ -38,39 +38,31 @@ impl Gfx {
 
     fn render(
         &mut self,
-        surface_texture: &wgpu::Texture,
+        target: &wgpu::TextureView,
+        encoder: &mut wgpu::CommandEncoder,
         scene: &vello::Scene,
+        params: &RenderParams,
     ) -> anyhow::Result<()> {
-        let surface_view = surface_texture.create_view(&Default::default());
-
-        let target = self.pool.request_2d(
+        let intermediate_target = self.pool.request_2d(
             &self.gpu,
-            surface_texture.width(),
-            surface_texture.height(),
+            params.width,
+            params.height,
             wgpu::TextureFormat::Rgba8Unorm,
             wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
         );
-        let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let target_view = intermediate_target.create_view(&wgpu::TextureViewDescriptor::default());
 
         self.renderer.render_to_texture(
             &self.gpu.device,
             &self.gpu.queue,
             scene,
             &target_view,
-            &RenderParams {
-                base_color: AlphaColor::WHITE,
-                width: target.width(),
-                height: target.height(),
-                antialiasing_method: AaConfig::Area,
-            },
+            params,
         )?;
 
-        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
-
         self.texture_blitter
-            .copy(&self.gpu.device, &mut encoder, &target_view, &surface_view);
+            .copy(&self.gpu.device, encoder, &target_view, target);
 
-        self.gpu.queue.submit(std::iter::once(encoder.finish()));
         Ok(())
     }
 }
@@ -130,17 +122,17 @@ impl App {
 
         let mut scene1 = vello::Scene::default();
         scene1.fill(
-            vello::peniko::Fill::NonZero,
+            peniko::Fill::NonZero,
             vello::kurbo::Affine::IDENTITY,
-            vello::peniko::Color::new([1.0, 0.0, 0.0, 1.0]),
+            peniko::Color::new([1.0, 0.0, 0.0, 1.0]),
             None,
             &vello::kurbo::Circle::new((200.0, 200.0), 100.0),
         );
         let mut scene2 = vello::Scene::default();
         scene2.fill(
-            vello::peniko::Fill::NonZero,
+            peniko::Fill::NonZero,
             vello::kurbo::Affine::IDENTITY,
-            vello::peniko::Color::new([0.0, 0.0, 1.0, 1.0]),
+            peniko::Color::new([0.0, 0.0, 1.0, 1.0]),
             None,
             &vello::kurbo::Circle::new((200.0, 200.0), 100.0),
         );
@@ -168,14 +160,42 @@ impl App {
     fn redraw_window(&mut self, window_id: WindowId) {
         if let Some((window, surface)) = self.windows.get(window_id) {
             let surface_texture = surface.current_texture().unwrap();
+            let surface_view = surface_texture.texture.create_view(&Default::default());
+
+            let mut encoder = self
+                .gfx
+                .as_ref()
+                .unwrap()
+                .gpu
+                .device
+                .create_command_encoder(&Default::default());
+
+            // The user (App) defines the parameters for this specific frame
+            let params = RenderParams {
+                base_color: AlphaColor::WHITE,
+                width: surface_texture.texture.width(),
+                height: surface_texture.texture.height(),
+                antialiasing_method: AaConfig::Area,
+            };
+
             self.gfx
                 .as_mut()
                 .unwrap()
                 .render(
-                    &surface_texture.texture,
+                    &surface_view,
+                    &mut encoder,
                     self.scenes.get(&window_id).unwrap(),
+                    &params,
                 )
                 .unwrap();
+
+            // The App finishes and submits
+            self.gfx
+                .as_ref()
+                .unwrap()
+                .gpu
+                .queue
+                .submit([encoder.finish()]);
             window.pre_present_notify();
             surface_texture.present();
         }
@@ -213,6 +233,9 @@ impl ApplicationHandler for App {
 
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         self.windows.clear_surfaces();
+        if let Some(gfx) = self.gfx.as_mut() {
+            gfx.pool.clear();
+        }
     }
 }
 
