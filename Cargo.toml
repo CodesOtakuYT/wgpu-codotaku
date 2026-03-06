@@ -5,6 +5,7 @@ anyhow = "1.0.102"
 winit = "0.30.13"
 pollster = "0.4.0"
 vello = "0.7.0"
+mini-moka = "0.10.3"
 
 [workspace]
 members = ["crates/wgpu_codotaku_core", "crates/wgpu_codotaku_winit"]

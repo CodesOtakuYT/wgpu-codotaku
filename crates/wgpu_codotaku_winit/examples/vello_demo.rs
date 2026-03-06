@@ -1,4 +1,3 @@
-use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::sync::Arc;
 use vello::peniko::color::AlphaColor;
@@ -7,6 +6,7 @@ use wgpu_codotaku_core::gpu::Gpu;
 use wgpu_codotaku_core::surface::Surface;
 use wgpu_codotaku_core::wgpu;
 
+use wgpu_codotaku_core::texture_pool::TexturePool;
 use wgpu_codotaku_winit::windows::Windows;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -17,7 +17,7 @@ struct Gfx {
     gpu: Gpu,
     renderer: vello::Renderer,
     texture_blitter: wgpu::util::TextureBlitter,
-    render_targets: HashMap<WindowId, (wgpu::Texture, wgpu::TextureView)>,
+    pool: TexturePool,
 }
 
 impl Gfx {
@@ -32,75 +32,35 @@ impl Gfx {
             gpu,
             renderer,
             texture_blitter,
-            render_targets: HashMap::new(),
+            pool: Default::default(),
         })
-    }
-
-    fn create_target(gpu: &Gpu, width: u32, height: u32) -> (wgpu::Texture, wgpu::TextureView) {
-        let target_texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            view_formats: &[],
-        });
-        let target_view = target_texture.create_view(&wgpu::TextureViewDescriptor::default());
-        (target_texture, target_view)
-    }
-
-    fn prepare_target(
-        &mut self,
-        window_id: WindowId,
-        width: u32,
-        height: u32,
-    ) -> (wgpu::Texture, wgpu::TextureView) {
-        match self.render_targets.entry(window_id) {
-            Entry::Occupied(mut entry) => {
-                let (texture, view) = entry.get();
-                let size = texture.size();
-                if size.width == width && size.height == height {
-                    (texture.clone(), view.clone())
-                } else {
-                    let (texture, view) = Self::create_target(&self.gpu, width, height);
-                    entry.insert((texture.clone(), view.clone()));
-                    (texture, view)
-                }
-            }
-            Entry::Vacant(entry) => {
-                let (texture, view) = Self::create_target(&self.gpu, width, height);
-                entry.insert((texture.clone(), view.clone()));
-                (texture, view)
-            }
-        }
     }
 
     fn render(
         &mut self,
-        window_id: WindowId,
         surface_texture: &wgpu::Texture,
         scene: &vello::Scene,
     ) -> anyhow::Result<()> {
         let surface_view = surface_texture.create_view(&Default::default());
 
-        let (texture, view) =
-            self.prepare_target(window_id, surface_texture.width(), surface_texture.height());
+        let target = self.pool.request_2d(
+            &self.gpu,
+            surface_texture.width(),
+            surface_texture.height(),
+            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
 
         self.renderer.render_to_texture(
             &self.gpu.device,
             &self.gpu.queue,
             scene,
-            &view,
+            &target_view,
             &RenderParams {
                 base_color: AlphaColor::WHITE,
-                width: texture.width(),
-                height: texture.height(),
+                width: target.width(),
+                height: target.height(),
                 antialiasing_method: AaConfig::Area,
             },
         )?;
@@ -108,7 +68,7 @@ impl Gfx {
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
 
         self.texture_blitter
-            .copy(&self.gpu.device, &mut encoder, &view, &surface_view);
+            .copy(&self.gpu.device, &mut encoder, &target_view, &surface_view);
 
         self.gpu.queue.submit(std::iter::once(encoder.finish()));
         Ok(())
@@ -212,7 +172,6 @@ impl App {
                 .as_mut()
                 .unwrap()
                 .render(
-                    window_id,
                     &surface_texture.texture,
                     self.scenes.get(&window_id).unwrap(),
                 )

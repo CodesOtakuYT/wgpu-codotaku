@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 thiserror.workspace = true
 wgpu.workspace = true
+mini-moka.workspace = true
 
 [dev-dependencies]
 anyhow.workspace = true
