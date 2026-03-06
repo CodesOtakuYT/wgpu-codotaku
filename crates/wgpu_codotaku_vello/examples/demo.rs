@@ -1,61 +1,22 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use vello::peniko::color::AlphaColor;
-use vello::{peniko, AaConfig, RenderParams, RendererOptions};
-use wgpu_codotaku_core::gpu::Gpu;
-use wgpu_codotaku_core::surface::Surface;
-use wgpu_codotaku_core::wgpu;
+use vello::{peniko, AaConfig, RenderParams};
 
-// Assuming these are in your core crate now
-use wgpu_codotaku_core::blitter::Blitter;
-use wgpu_codotaku_core::texture_pool::TexturePool;
+use wgpu_codotaku_winit::wgpu_codotaku_core::wgpu;
 
+use wgpu_codotaku_vello::renderer::VelloRenderer;
+use wgpu_codotaku_winit::wgpu_codotaku_core::blitter::Blitter;
+use wgpu_codotaku_winit::wgpu_codotaku_core::gpu::Gpu;
+use wgpu_codotaku_winit::wgpu_codotaku_core::surface::Surface;
+use wgpu_codotaku_winit::wgpu_codotaku_core::texture_pool::TexturePool;
 use wgpu_codotaku_winit::windows::Windows;
-use winit::application::ApplicationHandler;
+use wgpu_codotaku_winit::winit;
+use wgpu_codotaku_winit::winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{WindowAttributes, WindowId};
 
-/// The specialized renderer for Vello
-struct VelloRenderer {
-    gpu: Gpu,
-    renderer: vello::Renderer,
-}
-
-impl VelloRenderer {
-    fn new(gpu: Gpu, renderer_options: RendererOptions) -> anyhow::Result<Self> {
-        let renderer = vello::Renderer::new(&gpu.device, renderer_options)?;
-        Ok(Self { gpu, renderer })
-    }
-
-    /// Pure producer: Draws a scene into a pooled texture and returns the view
-    fn render(
-        &mut self,
-        pool: &TexturePool,
-        scene: &vello::Scene,
-        params: &RenderParams,
-    ) -> anyhow::Result<wgpu::TextureView> {
-        let intermediate_target = pool.request_2d(
-            params.width,
-            params.height,
-            wgpu::TextureFormat::Rgba8Unorm,
-            wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
-        let target_view = intermediate_target.create_view(&Default::default());
-
-        self.renderer.render_to_texture(
-            &self.gpu.device,
-            &self.gpu.queue,
-            scene,
-            &target_view,
-            params,
-        )?;
-
-        Ok(target_view)
-    }
-}
-
-/// Orchestrator for all GPU-related state
 struct Gfx {
     gpu: Gpu,
     vello: VelloRenderer,
@@ -112,13 +73,11 @@ impl App {
                 antialiasing_method: AaConfig::Area,
             };
 
-            // 1. Render the Vello scene to a pooled texture
             let vello_view = gfx
                 .vello
                 .render(&gfx.pool, self.scenes.get(&window_id).unwrap(), &params)
                 .unwrap();
 
-            // 2. Blit that pooled texture to the actual window surface
             gfx.blitter.blit(&mut encoder, &vello_view, &surface_view);
 
             gfx.gpu.queue.submit([encoder.finish()]);
@@ -126,8 +85,6 @@ impl App {
             surface_texture.present();
         }
     }
-
-    // --- Window/Surface Lifecycle ---
 
     pub fn start(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<()> {
         let window = Arc::new(event_loop.create_window(WindowAttributes::default())?);
@@ -142,11 +99,9 @@ impl App {
         let surface = Surface::from_raw(gpu.clone(), raw_surface, Default::default());
         self.windows.add(window, surface);
 
-        // Initialize the consolidated Gfx state
         let gfx = Gfx::new(gpu)?;
         self.gfx = Some(gfx);
 
-        // Setup a secondary window to test multi-window support
         let secondary_id = self.create_window(
             event_loop,
             WindowAttributes::default().with_title("Secondary"),

@@ -1,0 +1,13 @@
+[package]
+name = "wgpu_codotaku_vello"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+vello.workspace = true
+wgpu_codotaku_core = { path = "../wgpu_codotaku_core" }
+
+[dev-dependencies]
+wgpu_codotaku_winit = { path = "../wgpu_codotaku_winit" }
+anyhow.workspace = true
+pollster.workspace = true

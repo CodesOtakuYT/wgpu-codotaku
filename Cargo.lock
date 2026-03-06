@@ -2446,12 +2446,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "wgpu_codotaku_vello"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "pollster",
+ "vello",
+ "wgpu_codotaku_core",
+ "wgpu_codotaku_winit",
+]
+
+[[package]]
 name = "wgpu_codotaku_winit"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "pollster",
- "thiserror 2.0.18",
  "vello",
  "wgpu_codotaku_core",
  "winit",
