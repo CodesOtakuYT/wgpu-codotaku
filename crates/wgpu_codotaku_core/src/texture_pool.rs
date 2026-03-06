@@ -17,17 +17,12 @@ impl Default for TexturePoolConfig {
 }
 
 pub struct TexturePool {
+    gpu: Gpu,
     textures: Cache<wgpu::TextureDescriptor<'static>, wgpu::Texture>,
 }
 
-impl Default for TexturePool {
-    fn default() -> Self {
-        TexturePool::new(TexturePoolConfig::default())
-    }
-}
-
 impl TexturePool {
-    pub fn new(config: TexturePoolConfig) -> Self {
+    pub fn new(gpu: Gpu, config: TexturePoolConfig) -> Self {
         let textures = Cache::builder()
             .weigher(|_key, texture: &wgpu::Texture| {
                 let bytes = texture
@@ -38,14 +33,14 @@ impl TexturePool {
             .max_capacity(config.theoretical_max_memory_bytes)
             .time_to_idle(config.idle_timeout)
             .build();
-        Self { textures }
+        Self { gpu, textures }
     }
 
-    pub fn request(&self, gpu: &Gpu, desc: wgpu::TextureDescriptor<'static>) -> wgpu::Texture {
+    pub fn request(&self, desc: wgpu::TextureDescriptor<'static>) -> wgpu::Texture {
         if let Some(texture) = self.textures.get(&desc) {
             texture
         } else {
-            let texture = gpu.device.create_texture(&desc);
+            let texture = self.gpu.device.create_texture(&desc);
             self.textures.insert(desc, texture.clone());
             texture
         }
@@ -69,7 +64,6 @@ impl TexturePool {
 
     pub fn request_2d(
         &self,
-        gpu: &Gpu,
         width: u32,
         height: u32,
         format: wgpu::TextureFormat,
@@ -89,6 +83,10 @@ impl TexturePool {
             usage,
             view_formats: &[],
         };
-        self.request(gpu, desc)
+        self.request(desc)
+    }
+
+    pub fn gpu(&self) -> &Gpu {
+        &self.gpu
     }
 }

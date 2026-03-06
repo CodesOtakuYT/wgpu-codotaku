@@ -6,51 +6,42 @@ use wgpu_codotaku_core::gpu::Gpu;
 use wgpu_codotaku_core::surface::Surface;
 use wgpu_codotaku_core::wgpu;
 
+// Assuming these are in your core crate now
+use wgpu_codotaku_core::blitter::Blitter;
 use wgpu_codotaku_core::texture_pool::TexturePool;
+
 use wgpu_codotaku_winit::windows::Windows;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{WindowAttributes, WindowId};
 
-struct Gfx {
+/// The specialized renderer for Vello
+struct VelloRenderer {
     gpu: Gpu,
     renderer: vello::Renderer,
-    texture_blitter: wgpu::util::TextureBlitter,
-    pool: TexturePool,
 }
 
-impl Gfx {
-    fn new(
-        gpu: Gpu,
-        renderer_options: RendererOptions,
-        render_format: wgpu::TextureFormat,
-    ) -> anyhow::Result<Gfx> {
+impl VelloRenderer {
+    fn new(gpu: Gpu, renderer_options: RendererOptions) -> anyhow::Result<Self> {
         let renderer = vello::Renderer::new(&gpu.device, renderer_options)?;
-        let texture_blitter = wgpu::util::TextureBlitter::new(&gpu.device, render_format);
-        Ok(Self {
-            gpu,
-            renderer,
-            texture_blitter,
-            pool: Default::default(),
-        })
+        Ok(Self { gpu, renderer })
     }
 
+    /// Pure producer: Draws a scene into a pooled texture and returns the view
     fn render(
         &mut self,
-        target: &wgpu::TextureView,
-        encoder: &mut wgpu::CommandEncoder,
+        pool: &TexturePool,
         scene: &vello::Scene,
         params: &RenderParams,
-    ) -> anyhow::Result<()> {
-        let intermediate_target = self.pool.request_2d(
-            &self.gpu,
+    ) -> anyhow::Result<wgpu::TextureView> {
+        let intermediate_target = pool.request_2d(
             params.width,
             params.height,
             wgpu::TextureFormat::Rgba8Unorm,
             wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
         );
-        let target_view = intermediate_target.create_view(&wgpu::TextureViewDescriptor::default());
+        let target_view = intermediate_target.create_view(&Default::default());
 
         self.renderer.render_to_texture(
             &self.gpu.device,
@@ -60,10 +51,30 @@ impl Gfx {
             params,
         )?;
 
-        self.texture_blitter
-            .copy(&self.gpu.device, encoder, &target_view, target);
+        Ok(target_view)
+    }
+}
 
-        Ok(())
+/// Orchestrator for all GPU-related state
+struct Gfx {
+    gpu: Gpu,
+    vello: VelloRenderer,
+    pool: TexturePool,
+    blitter: Blitter,
+}
+
+impl Gfx {
+    fn new(gpu: Gpu) -> anyhow::Result<Self> {
+        let vello = VelloRenderer::new(gpu.clone(), Default::default())?;
+        let pool = TexturePool::new(gpu.clone(), Default::default());
+        let blitter = Blitter::new(gpu.clone());
+
+        Ok(Self {
+            gpu,
+            vello,
+            pool,
+            blitter,
+        })
     }
 }
 
@@ -76,9 +87,7 @@ struct App {
 
 impl App {
     pub fn new() -> Self {
-        vello::util::RenderContext::new();
         let instance = wgpu::Instance::default();
-
         Self {
             instance,
             gfx: None,
@@ -87,90 +96,15 @@ impl App {
         }
     }
 
-    pub fn create_window(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        attributes: WindowAttributes,
-    ) -> anyhow::Result<WindowId> {
-        let window = Arc::new(event_loop.create_window(attributes)?);
-        let window_id = window.id();
-        self.windows.add(
-            window.clone(),
-            Surface::new(
-                self.gfx.as_ref().unwrap().gpu.clone(),
-                window,
-                Default::default(),
-            )?,
-        );
-        Ok(window_id)
-    }
-
-    pub fn start(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<()> {
-        let window = Arc::new(event_loop.create_window(WindowAttributes::default())?);
-        let primary_window = window.id();
-        let raw_surface = self.instance.create_surface(window.clone())?;
-        let gpu = pollster::block_on(Gpu::default_with_compatible_surface(
-            self.instance.clone(),
-            &raw_surface,
-        ))?;
-        let surface = Surface::from_raw(gpu.clone(), raw_surface, Default::default());
-        let surface_format = surface.format();
-        self.windows.add(window, surface);
-        let gfx = Gfx::new(gpu.clone(), Default::default(), surface_format)?;
-        self.gfx = Some(gfx);
-        let secondary_window = self.create_window(event_loop, Default::default())?;
-
-        let mut scene1 = vello::Scene::default();
-        scene1.fill(
-            peniko::Fill::NonZero,
-            vello::kurbo::Affine::IDENTITY,
-            peniko::Color::new([1.0, 0.0, 0.0, 1.0]),
-            None,
-            &vello::kurbo::Circle::new((200.0, 200.0), 100.0),
-        );
-        let mut scene2 = vello::Scene::default();
-        scene2.fill(
-            peniko::Fill::NonZero,
-            vello::kurbo::Affine::IDENTITY,
-            peniko::Color::new([0.0, 0.0, 1.0, 1.0]),
-            None,
-            &vello::kurbo::Circle::new((200.0, 200.0), 100.0),
-        );
-        self.scenes.insert(primary_window, scene1);
-        self.scenes.insert(secondary_window, scene2);
-        Ok(())
-    }
-
-    pub fn resume(&mut self, _event_loop: &ActiveEventLoop) -> anyhow::Result<()> {
-        self.windows
-            .create_surfaces(&self.gfx.as_ref().unwrap().gpu, |_id| Default::default())?;
-        Ok(())
-    }
-
-    pub fn run(mut self) -> anyhow::Result<()> {
-        let event_loop = EventLoop::new()?;
-        event_loop.run_app(&mut self)?;
-        Ok(())
-    }
-
-    fn should_exit(&self) -> bool {
-        self.windows.len() == 1
-    }
-
     fn redraw_window(&mut self, window_id: WindowId) {
+        let gfx = self.gfx.as_mut().unwrap();
+
         if let Some((window, surface)) = self.windows.get(window_id) {
             let surface_texture = surface.current_texture().unwrap();
             let surface_view = surface_texture.texture.create_view(&Default::default());
 
-            let mut encoder = self
-                .gfx
-                .as_ref()
-                .unwrap()
-                .gpu
-                .device
-                .create_command_encoder(&Default::default());
+            let mut encoder = gfx.gpu.device.create_command_encoder(&Default::default());
 
-            // The user (App) defines the parameters for this specific frame
             let params = RenderParams {
                 base_color: AlphaColor::WHITE,
                 width: surface_texture.texture.width(),
@@ -178,69 +112,130 @@ impl App {
                 antialiasing_method: AaConfig::Area,
             };
 
-            self.gfx
-                .as_mut()
-                .unwrap()
-                .render(
-                    &surface_view,
-                    &mut encoder,
-                    self.scenes.get(&window_id).unwrap(),
-                    &params,
-                )
+            // 1. Render the Vello scene to a pooled texture
+            let vello_view = gfx
+                .vello
+                .render(&gfx.pool, self.scenes.get(&window_id).unwrap(), &params)
                 .unwrap();
 
-            // The App finishes and submits
-            self.gfx
-                .as_ref()
-                .unwrap()
-                .gpu
-                .queue
-                .submit([encoder.finish()]);
+            // 2. Blit that pooled texture to the actual window surface
+            gfx.blitter.blit(&mut encoder, &vello_view, &surface_view);
+
+            gfx.gpu.queue.submit([encoder.finish()]);
             window.pre_present_notify();
             surface_texture.present();
         }
+    }
+
+    // --- Window/Surface Lifecycle ---
+
+    pub fn start(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<()> {
+        let window = Arc::new(event_loop.create_window(WindowAttributes::default())?);
+        let primary_id = window.id();
+        let raw_surface = self.instance.create_surface(window.clone())?;
+
+        let gpu = pollster::block_on(Gpu::default_with_compatible_surface(
+            self.instance.clone(),
+            &raw_surface,
+        ))?;
+
+        let surface = Surface::from_raw(gpu.clone(), raw_surface, Default::default());
+        self.windows.add(window, surface);
+
+        // Initialize the consolidated Gfx state
+        let gfx = Gfx::new(gpu)?;
+        self.gfx = Some(gfx);
+
+        // Setup a secondary window to test multi-window support
+        let secondary_id = self.create_window(
+            event_loop,
+            WindowAttributes::default().with_title("Secondary"),
+        )?;
+
+        self.setup_scenes(primary_id, secondary_id);
+        Ok(())
+    }
+
+    fn setup_scenes(&mut self, id1: WindowId, id2: WindowId) {
+        let mut s1 = vello::Scene::default();
+        s1.fill(
+            peniko::Fill::NonZero,
+            vello::kurbo::Affine::IDENTITY,
+            peniko::Color::new([1.0, 0.0, 0.0, 1.0]),
+            None,
+            &vello::kurbo::Circle::new((200.0, 200.0), 100.0),
+        );
+
+        let mut s2 = vello::Scene::default();
+        s2.fill(
+            peniko::Fill::NonZero,
+            vello::kurbo::Affine::IDENTITY,
+            peniko::Color::new([0.0, 0.0, 1.0, 1.0]),
+            None,
+            &vello::kurbo::Circle::new((200.0, 200.0), 100.0),
+        );
+
+        self.scenes.insert(id1, s1);
+        self.scenes.insert(id2, s2);
+    }
+
+    pub fn create_window(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        attr: WindowAttributes,
+    ) -> anyhow::Result<WindowId> {
+        let window = Arc::new(event_loop.create_window(attr)?);
+        let id = window.id();
+        let gpu = self.gfx.as_ref().unwrap().gpu.clone();
+        self.windows.add(
+            window.clone(),
+            Surface::new(gpu, window, Default::default())?,
+        );
+        Ok(id)
+    }
+
+    pub fn run(mut self) -> anyhow::Result<()> {
+        let event_loop = EventLoop::new()?;
+        event_loop.run_app(&mut self)?;
+        Ok(())
     }
 }
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.gfx.is_some() {
-            self.resume(event_loop).unwrap();
+            self.windows
+                .create_surfaces(&self.gfx.as_ref().unwrap().gpu, |_| Default::default())
+                .unwrap();
         } else {
             self.start(event_loop).unwrap();
         }
     }
 
-    fn window_event(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        window_id: WindowId,
-        event: WindowEvent,
-    ) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::Resized(size) => self.windows.resize(window_id, size),
+            WindowEvent::Resized(size) => self.windows.resize(id, size),
             WindowEvent::CloseRequested => {
-                if self.should_exit() {
+                if self.windows.len() <= 1 {
                     event_loop.exit();
                 } else {
-                    self.windows.remove(window_id);
+                    self.windows.remove(id);
                 }
             }
-            WindowEvent::RedrawRequested => self.redraw_window(window_id),
+            WindowEvent::RedrawRequested => self.redraw_window(id),
             _ => {}
         }
     }
 
-    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+    fn suspended(&mut self, _: &ActiveEventLoop) {
         self.windows.clear_surfaces();
         if let Some(gfx) = self.gfx.as_mut() {
             gfx.pool.clear();
+            gfx.blitter.clear();
         }
     }
 }
 
 fn main() -> anyhow::Result<()> {
-    let app = App::new();
-    app.run()?;
-    Ok(())
+    App::new().run()
 }
