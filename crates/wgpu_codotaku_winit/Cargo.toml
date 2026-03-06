@@ -10,4 +10,5 @@ winit.workspace = true
 [dev-dependencies]
 anyhow.workspace = true
 pollster.workspace = true
-vello.workspace = true
+re_renderer.workspace = true
+macaw.workspace = true
